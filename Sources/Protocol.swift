@@ -240,6 +240,7 @@ enum VoiceTone: String, CaseIterable, Codable {
 enum SettingChange: Equatable {
     case lowCut(Bool)                       // all transmitters
     case txClippingControl(Bool)            // all transmitters
+    case micLed(Bool)                       // all transmitters, true = LEDs on
     case voiceTone(slot: Int, VoiceTone)    // one transmitter
     case stereo(Bool)                       // receiver
     case safetyTrack(Bool)                  // receiver
@@ -256,6 +257,7 @@ enum SettingChange: Equatable {
         switch self {
         case .lowCut: "lowCut"
         case .txClippingControl: "txClippingControl"
+        case .micLed: "micLed"
         case .voiceTone(let slot, _): "voiceTone\(slot)"
         case .stereo: "stereo"
         case .safetyTrack: "safetyTrack"
@@ -267,6 +269,7 @@ enum SettingChange: Equatable {
         switch self {
         case .lowCut(let v): s.txSettings?.lowCut == v
         case .txClippingControl(let v): s.txSettings?.clippingControl == v
+        case .micLed(let on): s.txSettings?.micLedOff == !on
         case .voiceTone(let slot, let t): s.tx[slot].map { VoiceTone(tx: $0) == t } ?? false
         case .stereo(let v): s.rx?.stereo == v
         case .safetyTrack(let v): s.rx?.safetyTrack == v
@@ -280,6 +283,8 @@ enum SettingChange: Equatable {
         switch self {
         case .lowCut(let on): return (0xffff, 0x03, on ? 1 : 0)
         case .txClippingControl(let on): return (0xffff, 0x24, on ? 1 : 0)
+        // Inverted: 0 = LEDs on, 2 = off (per DJI-Mic-Control's PROTOCOL.md, v2 command 0x000a).
+        case .micLed(let on): return (0xffff, 0x0a, on ? 0 : 2)
         case .voiceTone(let slot, let tone):
             guard (1...4).contains(slot) else { return nil }
             let v: UInt8 = switch tone { case .regular: 0; case .rich: 1; case .bright: 2 }
@@ -302,6 +307,7 @@ enum SettingChange: Equatable {
         switch parts[0] {
         case "lowCut": guard let b else { return nil }; self = .lowCut(b)
         case "clippingControl": guard let b else { return nil }; self = .txClippingControl(b)
+        case "micLed", "led": guard let b else { return nil }; self = .micLed(b)
         case "voiceTone": guard let t = VoiceTone.allCases.first(where: { $0.rawValue.lowercased() == v }) else { return nil }
             self = .voiceTone(slot: slot, t)
         case "stereo", "channel": guard let b else { return nil }; self = .stereo(b)
