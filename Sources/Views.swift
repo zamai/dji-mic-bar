@@ -158,6 +158,7 @@ struct PopoverView: View {
                     boolRow(icon: "waveform.path.ecg", title: "Clipping Control", current: s.clippingControl) {
                         .txClippingControl($0)
                     }
+                    boolRow(icon: "lightbulb", title: "Mic LEDs", current: s.micLedOff.map { !$0 }) { .micLed($0) }
                 }
             }
             if let rx = state.rx, state.link == .connected {
@@ -269,7 +270,7 @@ struct PopoverView: View {
         let key = make(false).key
         let value: Bool? = {
             switch store.pendingChange(key) {
-            case .lowCut(let v)?, .txClippingControl(let v)?, .stereo(let v)?, .safetyTrack(let v)?: return v
+            case .lowCut(let v)?, .txClippingControl(let v)?, .micLed(let v)?, .stereo(let v)?, .safetyTrack(let v)?: return v
             default: return current
             }
         }()
