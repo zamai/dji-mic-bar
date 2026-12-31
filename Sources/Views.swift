@@ -21,14 +21,13 @@ struct MenuBarGlyph: View {
     }
 }
 
-/// Front view of the Mic Mini 2 transmitter: squircle body with a thin rim around the
-/// face, two mic dimples in opposite corners, and the two side buttons on the right edge.
+/// The original Mini uses a solid face. The Mini 2 and generic icons keep the inner rim.
 struct MicMiniGlyph: View {
     enum Style { case filled, outline, slashed }
     var style: Style
     var size: CGFloat = 15
     var showsMark = true      // "dji" set in the system font, italic
-    var showsDimples = false
+    var model: MicMiniModel? = nil
     var ledColor: Color? = nil
 
     var body: some View {
@@ -38,8 +37,6 @@ struct MicMiniGlyph: View {
             let corner = s * 0.30
             let body = Path(roundedRect: r, cornerRadius: corner, style: .continuous)
             let line = max(1, s * 0.085)
-            func pt(_ fx: CGFloat, _ fy: CGFloat) -> CGPoint { CGPoint(x: r.minX + s * fx, y: r.minY + s * fy) }
-            func circle(_ c: CGPoint, _ d: CGFloat) -> Path { Path(ellipseIn: CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d)) }
 
             // side buttons, separated from the body by a hairline gap
             let bw = s * 0.2, bh = s * 0.21
@@ -53,30 +50,25 @@ struct MicMiniGlyph: View {
 
             let inset = s * 0.085
             let face = Path(roundedRect: r.insetBy(dx: inset, dy: inset), cornerRadius: corner - inset * 0.7, style: .continuous)
-            let dimples = [pt(0.74, 0.26), pt(0.26, 0.74)]
-            let dimpleD = s * 0.17
 
             let mark = ctx.resolve(Text("dji")
                 .font(.system(size: s * 0.42, weight: .heavy, design: .default))
                 .italic()
                 .kerning(-s * 0.025)
                 .foregroundStyle(.black))
-            let markAt = pt(0.48, 0.47)
+            let markAt = CGPoint(x: r.minX + s * 0.48, y: r.minY + s * 0.47)
 
             switch style {
             case .filled:
                 ctx.fill(body, with: .foreground)
                 ctx.blendMode = .destinationOut
-                ctx.stroke(face, with: .foreground, lineWidth: s * 0.05)     // rim seam
-                if showsDimples { for c in dimples { ctx.stroke(circle(c, dimpleD), with: .foreground, lineWidth: s * 0.04) } }
-                if showsMark { ctx.draw(mark, at: markAt) }
-                ctx.blendMode = .normal
+                if model != .mini { ctx.stroke(face, with: .foreground, lineWidth: s * 0.05) }
             case .outline, .slashed:
                 ctx.stroke(Path(roundedRect: r.insetBy(dx: line / 2, dy: line / 2), cornerRadius: corner - line / 2,
                                 style: .continuous), with: .foreground, lineWidth: line)
-                if showsDimples { for c in dimples { ctx.stroke(circle(c, dimpleD), with: .foreground, lineWidth: s * 0.04) } }
-                if showsMark { ctx.draw(mark, at: markAt) }
             }
+            if showsMark { ctx.draw(mark, at: markAt) }
+            ctx.blendMode = .normal
 
             if let ledColor {
                 let led = CGRect(x: r.maxX - s * 0.27, y: r.minY + s * 0.012, width: s * 0.16, height: s * 0.065)
@@ -128,7 +120,6 @@ struct BatteryGlyph: View {
 
 struct PopoverView: View {
     @ObservedObject var store: MicStore
-    @ObservedObject var levels: LevelStore
     var showsFooterControls = true
     var showsSettingControls = true
     /// Screenshots only: AppKit draws switches as inactive when rendered off-screen.
@@ -143,14 +134,14 @@ struct PopoverView: View {
             if !state.transmitters.isEmpty {
                 ForEach(state.transmitters, id: \.slot) { tx in
                     InputMeter(title: state.transmitters.count > 1 ? "Mic \(tx.slot) input" : "Input level",
-                               level: levels.levels[tx.slot] ?? 0)
+                               slot: tx.slot, levels: store.levels)
                 }
             }
             if let s = state.txSettings {
                 SectionCard(title: "Microphone") {
                     SettingRow(icon: "waveform.badge.minus", title: "Noise Cancellation",
                                value: noiseValue(s), on: s.noiseCancellation == true)
-                        .help("Set with the button on the mic. The receiver doesn't accept this change for Mic Mini 2.")
+                        .help("Set noise cancellation with the button on the mic.")
                     boolRow(icon: "dial.low", title: "Low Cut", current: s.lowCut) { .lowCut($0) }
                     ForEach(state.transmitters.filter { VoiceTone(tx: $0) != nil }, id: \.slot) { tx in
                         toneRow(tx)
@@ -182,7 +173,7 @@ struct PopoverView: View {
             }
             .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(state.rx?.name ?? "DJI Mic").font(.system(size: 13, weight: .semibold))
+                Text(state.displayName).font(.system(size: 13, weight: .semibold))
                 Text(statusLine).font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -206,27 +197,27 @@ struct PopoverView: View {
     private var tiles: some View {
         HStack(alignment: .top, spacing: 0) {
             ForEach(state.transmitters, id: \.slot) { tx in
-                BatteryTile(icon: "djimic",
+                BatteryTile(icon: .mic(tx.miniModel),
                             title: state.transmitters.count > 1 ? "Mic \(tx.slot)" : "Mic",
                             fraction: Battery.fraction(tx.batteryLevel),
                             value: tx.charging == true ? "Charging" : Battery.word(tx.batteryLevel),
                             color: Battery.color(tx.batteryLevel, charging: tx.charging == true),
                             charging: tx.charging == true,
-                            help: tx.batteryLevel.map { "Battery step \(8 - $0) of 7" })
+                            help: Battery.help(for: tx))
                     .frame(maxWidth: .infinity)
             }
             if state.transmitters.isEmpty {
-                BatteryTile(icon: "djimic", title: "Mic", fraction: nil, value: "Not linked",
+                BatteryTile(icon: .mic(nil), title: "Mic", fraction: nil, value: "Not linked",
                             color: .secondary, charging: false, dimmed: true)
                     .frame(maxWidth: .infinity)
             }
-            BatteryTile(icon: "antenna.radiowaves.left.and.right", title: "Receiver",
+            BatteryTile(icon: .system("antenna.radiowaves.left.and.right"), title: "Receiver",
                         fraction: Battery.fraction(state.rx?.batteryLevel),
                         value: state.link == .searching ? "Unplugged" : (state.link == .busy ? "Busy" : "USB"),
                         color: .green, charging: false, ring: state.link == .connected,
-                        dimmed: state.link == .searching)
+                        dimmed: state.link == .searching, help: state.rx?.name)
                 .frame(maxWidth: .infinity)
-            BatteryTile(icon: "shippingbox.fill", title: "Case", fraction: nil,
+            BatteryTile(icon: .system("shippingbox.fill"), title: "Case", fraction: nil,
                         value: store.caseConnected ? "USB" : "Unplugged",
                         color: .green, charging: false, ring: store.caseConnected,
                         dimmed: !store.caseConnected)
@@ -348,7 +339,11 @@ struct PopoverView: View {
 // MARK: - Components
 
 struct BatteryTile: View {
-    var icon: String
+    enum Icon {
+        case mic(MicMiniModel?)
+        case system(String)
+    }
+    var icon: Icon
     var title: String
     var fraction: Double?
     var value: String
@@ -370,10 +365,12 @@ struct BatteryTile: View {
                     Circle().stroke(Color.primary.opacity(0.3), lineWidth: 4)
                 }
                 Group {
-                    if icon == "djimic" {
-                        MicMiniGlyph(style: dimmed ? .outline : .filled, size: 24, ledColor: dimmed ? nil : .green)
-                    } else {
-                        Image(systemName: icon).font(.system(size: 18, weight: .medium))
+                    switch icon {
+                    case .mic(let model):
+                        MicMiniGlyph(style: dimmed ? .outline : .filled, size: 24, model: model,
+                                     ledColor: dimmed ? nil : .green)
+                    case .system(let name):
+                        Image(systemName: name).font(.system(size: 18, weight: .medium))
                     }
                 }
                 .foregroundStyle(dimmed ? Color.secondary : Color.primary)
@@ -402,7 +399,10 @@ struct BatteryTile: View {
 
 struct InputMeter: View {
     var title: String
-    var level: Double
+    var slot: Int
+    @ObservedObject var levels: LevelStore
+
+    private var level: Double { levels.levels[slot] ?? 0 }
 
     var body: some View {
         HStack(spacing: 10) {

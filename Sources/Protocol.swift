@@ -38,6 +38,11 @@ struct RxInfo: Equatable, Codable {
     var clippingControl: Bool?
 }
 
+enum MicMiniModel: String {
+    case mini = "DJI Mic Mini"
+    case mini2 = "DJI Mic Mini 2"
+}
+
 struct TxInfo: Equatable, Codable {
     var slot: Int
     var name: String?
@@ -47,6 +52,8 @@ struct TxInfo: Equatable, Codable {
     var charging: Bool?
     var voiceToneRich: Bool?
     var voiceToneBright: Bool?
+
+    var miniModel: MicMiniModel? { name.flatMap(MicMiniModel.init(rawValue:)) }
 }
 
 struct TxSettings: Equatable, Codable {
@@ -72,6 +79,17 @@ struct MicState: Equatable, Codable {
     var txSettings: TxSettings? = nil
 
     var transmitters: [TxInfo] { tx.keys.sorted().compactMap { tx[$0] } }
+
+    /// The USB receiver and its linked microphones can report different generations.
+    var displayName: String {
+        var models: [String] = []
+        for mic in transmitters {
+            if let name = mic.name, !name.isEmpty, !models.contains(name) { models.append(name) }
+        }
+        if !models.isEmpty { return models.joined(separator: " + ") }
+        if tx.isEmpty, let name = rx?.name, !name.isEmpty { return "Receiver · \(name)" }
+        return "DJI Mic"
+    }
 }
 
 /// Parses DUML-style frames (0x55 …) from the receiver's vendor bulk endpoint.
@@ -108,12 +126,12 @@ private func slotFor(_ mask: UInt8) -> Int? {
 
 /// Applies one packet to `state`. Returns per-slot input levels from 0x05 packets.
 @discardableResult
-func apply(packet pkt: [UInt8], to state: inout MicState) -> [Int: Int] {
-    guard pkt.count >= 13, pkt[9] == 0x5b, pkt[10] == 0x03 else { return [:] }
+func apply(packet pkt: [UInt8], to state: inout MicState, includeLevels: Bool = true) -> [Int: Int] {
+    guard pkt.count >= 17, pkt[9] == 0x5b, pkt[10] == 0x03 else { return [:] }
+    let typ = pkt[14]
+    if typ == 0x05 && !includeLevels { return [:] }
     let d = Array(pkt[11..<pkt.count - 2])
     let sz = d.count
-    guard sz >= 4 else { return [:] }
-    let typ = d[3]
 
     func u8(_ base: Int, _ off: Int) -> UInt8? { base + off < sz ? d[base + off] : nil }
     func bit(_ base: Int, _ off: Int, _ m: UInt8) -> Bool? { u8(base, off).map { $0 & m != 0 } }
@@ -190,13 +208,19 @@ func apply(packet pkt: [UInt8], to state: inout MicState) -> [Int: Int] {
         var t = state.tx[slot] ?? TxInfo(slot: slot)
         switch typ {
         case 0x01:
-            t.name = vstr(b, 42) ?? t.name
+            if let name = vstr(b, 42), name != t.name {
+                t.name = name
+                // A different model can take over the same slot between status reports.
+                t.voiceToneRich = nil
+                t.voiceToneBright = nil
+            }
             t.serial = fstr(b, 10, 14) ?? t.serial
             t.firmware = ver(b, 6) ?? t.firmware
         case 0x03:
             t.batteryLevel = bits(b, 7, 2, 0x07) ?? t.batteryLevel
             t.charging = bit(b, 7, 0x02) ?? t.charging
-            if t.name != "DJI Mic Mini" {
+            // Status can arrive before identification. Don't enable tone controls speculatively.
+            if let name = t.name, !name.isEmpty, t.miniModel != .mini {
                 t.voiceToneRich = bit(b, 9, 0x40) ?? t.voiceToneRich
                 t.voiceToneBright = bit(b, 9, 0x80) ?? t.voiceToneBright
             }

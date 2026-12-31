@@ -10,6 +10,11 @@ final class MicReader {
     var onLevels: (([Int: Int]) -> Void)?
 
     private let lock = NSLock()
+    private var _levelsEnabled = false
+    var levelsEnabled: Bool {
+        get { lock.withLock { _levelsEnabled } }
+        set { lock.withLock { _levelsEnabled = newValue } }
+    }
     private var _stopped = false
     private var stopped: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _stopped }
@@ -126,9 +131,14 @@ final class MicReader {
 
             var got: Int32 = 0
             let r = libusb_bulk_transfer(h, inEP, &chunk, Int32(chunk.count), &got, hasOutbox ? 20 : 250)
+            // Levels and battery/link state share one endpoint. Always drain it, even with
+            // the panel closed, but skip meter work until a consumer requests it.
+            let includeLevels = levelsEnabled
+            if !includeLevels { pendingLevels.removeAll() }
             if got > 0 {
                 for pkt in parser.feed(chunk[0..<Int(got)]) {
-                    pendingLevels.merge(apply(packet: pkt, to: &state)) { _, new in new }
+                    let levels = apply(packet: pkt, to: &state, includeLevels: includeLevels)
+                    if !levels.isEmpty { pendingLevels.merge(levels) { _, new in new } }
                 }
             }
             if r != 0 && r != timeoutErr { break }   // unplugged / IO error

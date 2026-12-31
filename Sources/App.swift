@@ -39,11 +39,44 @@ struct DJIMicBarApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            PopoverView(store: store, levels: store.levels)
+            PopoverView(store: store)
+                .background(PanelVisibility(store: store))
         } label: {
             Image(nsImage: store.menuBarImage)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// MenuBarExtra can keep its content alive after dismissal. Track the actual panel window.
+private struct PanelVisibility: NSViewRepresentable {
+    let store: MicStore
+
+    func makeNSView(context: Context) -> Observer {
+        let view = Observer()
+        view.store = store
+        return view
+    }
+
+    func updateNSView(_ nsView: Observer, context: Context) {}
+
+    final class Observer: NSView {
+        weak var store: MicStore?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            let name = NSWindow.didChangeOcclusionStateNotification
+            center.removeObserver(self, name: name, object: nil)
+            if let window {
+                center.addObserver(self, selector: #selector(updateVisibility(_:)), name: name, object: window)
+            }
+            updateVisibility(nil)
+        }
+
+        @objc private func updateVisibility(_ notification: Notification?) {
+            store?.setLevelsEnabled(window?.occlusionState.contains(.visible) == true)
+        }
     }
 }
 
@@ -63,6 +96,7 @@ enum Headless {
 
     private static func collect(seconds: Double) -> MicStore {
         let store = MicStore.shared
+        store.setLevelsEnabled(true)  // --dump and --snapshot run without a panel.
         store.start()
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
         return store
@@ -118,7 +152,7 @@ enum Headless {
     static func snapshot(prefix: String) {
         let s = collect(seconds: 5)
         for scheme in [ColorScheme.light, .dark] {
-            let view = PopoverView(store: s, levels: s.levels)
+            let view = PopoverView(store: s)
                 .background(Color(nsColor: .windowBackgroundColor))
                 .environment(\.colorScheme, scheme)
             write(ImageRenderer(content: view), to: "\(prefix)-\(scheme == .dark ? "dark" : "light").png")
@@ -176,9 +210,12 @@ enum Headless {
             TxInfo(slot: slot, name: "DJI Mic Mini 2", firmware: "02.03.17.00", batteryLevel: level,
                    charging: false, voiceToneRich: true, voiceToneBright: false)
         }
+        let mini = TxInfo(slot: 1, name: "DJI Mic Mini", batteryLevel: 2, charging: false)
         let scenes: [(String, MicState, Bool, [Int: Double])] = [
             ("linked", MicState(link: .connected, rx: rx, tx: [1: tx(1, 1)], txSettings: settings), true, [1: 0.42]),
             ("two-mics", MicState(link: .connected, rx: rx, tx: [1: tx(1, 2), 2: tx(2, 6)], txSettings: settings),
+             false, [1: 0.3, 2: 0.55]),
+            ("mixed-mics", MicState(link: .connected, rx: rx, tx: [1: mini, 2: tx(2, 2)], txSettings: settings),
              false, [1: 0.3, 2: 0.55]),
             ("not-linked", MicState(link: .connected, rx: rx), true, [:]),
         ]
@@ -186,7 +223,7 @@ enum Headless {
             let store = MicStore()
             store.preview(state: state, caseConnected: box, levels: levels)
             for scheme in [ColorScheme.light, .dark] {
-                let view = PopoverView(store: store, levels: store.levels, showsFooterControls: false,
+                let view = PopoverView(store: store, showsFooterControls: false,
                                        drawsStaticSwitches: true)
                 writeWindow(view, dark: scheme == .dark, to: "\(dir)/panel-\(name)-\(scheme == .dark ? "dark" : "light").png")
             }
@@ -221,22 +258,22 @@ enum Headless {
     }
 
     static func glyphs(path: String) {
-        let row = { (size: CGFloat, dimples: Bool) in
+        let row = { (size: CGFloat, model: MicMiniModel) in
             HStack(spacing: size * 0.6) {
-                MicMiniGlyph(style: .filled, size: size, showsDimples: dimples)
-                MicMiniGlyph(style: .outline, size: size, showsDimples: dimples)
-                MicMiniGlyph(style: .slashed, size: size, showsDimples: dimples)
+                MicMiniGlyph(style: .filled, size: size, model: model)
+                MicMiniGlyph(style: .outline, size: size, model: model)
+                MicMiniGlyph(style: .slashed, size: size, model: model)
             }
         }
         let v = VStack(alignment: .leading, spacing: 16) {
-            row(120, true); row(120, false)
+            row(120, .mini2); row(120, .mini)
             HStack(spacing: 24) {
                 MenuBarGlyph(linked: true, connected: true, tx: TxInfo(slot: 1, batteryLevel: 1, charging: false))
                 MenuBarGlyph(linked: true, connected: true, tx: TxInfo(slot: 1, batteryLevel: 4, charging: true))
                 MenuBarGlyph(linked: false, connected: true, tx: nil)
                 MenuBarGlyph(linked: false, connected: false, tx: nil)
             }
-            HStack(spacing: 24) { row(15, true); row(15, false) }
+            HStack(spacing: 24) { row(15, .mini2); row(15, .mini) }
         }
         .padding(16).foregroundStyle(.black).background(Color.white)
         write(ImageRenderer(content: v), to: path)

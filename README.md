@@ -15,6 +15,10 @@ microphone when its receiver is plugged into your Mac over USB.
 It shows:
 
 - **Transmitter battery** (7 steps, as reported by the receiver) and charging state, per linked mic
+- **Microphone model** on each battery tile. The Mic Mini icon has a solid face. The Mic Mini 2
+  icon adds an inner rim. Hover for the model name and battery step.
+  See a mixed pair in [light](docs/screenshots/panel-mixed-mics-light.png) or
+  [dark mode](docs/screenshots/panel-mixed-mics-dark.png).
 - **What's connected**: mic(s) linked to the receiver, receiver on USB, charging case on USB
 - **Live input level** per mic
 - **Settings you can change from the panel**: low cut, voice tone, clipping control (mic);
